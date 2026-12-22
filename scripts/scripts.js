@@ -188,12 +188,9 @@ const LITURGICAL_CALENDAR = {"2026-01-01":{"title":"SANTA MARIA, MÃE DE DEUS","
 function seasonLabel(season){const m={tempocomum:'Tempo Comum',pascoa:'Tempo Pascal',quaresma:'Quaresma',advento:'Advento',natal:'Tempo do Natal'};return m[normSmart(season)]||String(season||'');}
 
 function liturgicalYearStartSunday(calendarYear){
-  // O ano litúrgico começa no I Domingo do Advento.
-  // Este domingo ocorre sempre entre 27 de novembro e 3 de dezembro.
-  const nov30=new Date(calendarYear,10,30,12,0,0,0);
-  const offsetToSunday=nov30.getDay(); // 0=domingo; recua até ao domingo dessa semana
-  const advent1=new Date(calendarYear,10,30-offsetToSunday,12,0,0,0);
-  return advent1;
+  // O ano litúrgico começa no I Domingo do Advento, sempre entre 27 de novembro e 3 de dezembro.
+  const dec3=new Date(calendarYear,11,3,12,0,0,0);
+  return new Date(calendarYear,11,3-dec3.getDay(),12,0,0,0);
 }
 function cycleForLiturgicalYearStart(yearStart){
   // 2025-2026 = Ano A; 2026-2027 = Ano B; 2027-2028 = Ano C.
@@ -284,12 +281,106 @@ function getLiturgicalInfo(dateStr) {
   if(base){const info={...base};info.year=cycleForDate(dateStr);if(special){info.title=special.title;info.psalm=special.psalm;info.psalmRef=special.psalmRef;info.refrain=special.refrain;}return info;}
   const date=new Date(dateStr+'T00:00:00'), day=date.getDay();
   const cycle=cycleForDate(dateStr);
-  const info=day===0 ? {title:'Domingo do Tempo Comum',color:'Verde',season:'tempocomum',year:cycle,type:'Domingo',psalm:'',theme:''} : {title:'Dia Ferial',color:'Verde',season:'tempocomum',year:cycle,type:'Ferial',psalm:'',theme:''};
+  const t=litSeasonFor(dateStr);
+  const info={title:(day===0?'Domingo':'Dia Ferial')+' — '+seasonLabel(t.season),color:t.color,season:t.season,year:cycle,type:day===0?'Domingo':'Ferial',psalm:'',theme:''};
   if(special){info.title=special.title;info.psalm=special.psalm;info.psalmRef=special.psalmRef;info.refrain=special.refrain;}
   return info;
 }
 
 normalizeLiturgicalCalendarYears();
+
+// ============================================
+// CALENDÁRIO LITÚRGICO CALCULADO (Portugal)
+// Completa a tabela fixa: funciona para qualquer ano, sem edições manuais.
+// ============================================
+function litDate(y,m,d){return new Date(y,m-1,d,12);}
+function litAdd(d,n){const x=new Date(d);x.setDate(x.getDate()+n);return x;}
+function litEaster(y){
+  const a=y%19,b=Math.floor(y/100),c=y%100,h=(19*a+b-Math.floor(b/4)-Math.floor((b-Math.floor((b+8)/25)+1)/3)+15)%30;
+  const l=(32+2*(b%4)+2*Math.floor(c/4)-h-c%4)%7,m=Math.floor((a+11*h+22*l)/451),n=h+l-7*m+114;
+  return litDate(y,Math.floor(n/31),n%31+1);
+}
+function litRoman(n){return [[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']].reduce((s,[v,r])=>{while(n>=v){s+=r;n-=v;}return s;},'');}
+function litAnchors(y){
+  const easter=litEaster(y);
+  let epiphany=litDate(y,1,2);while(epiphany.getDay()!==0)epiphany=litAdd(epiphany,1);
+  const baptism=litAdd(epiphany,epiphany.getDate()>=7?1:7);
+  const advent=liturgicalYearStartSunday(y),christmas=litDate(y,12,25);
+  return {easter,epiphany,baptism,advent,christmas,ash:litAdd(easter,-46),pentecost:litAdd(easter,49),
+    holyFamily:christmas.getDay()===0?litDate(y,12,30):litAdd(christmas,7-christmas.getDay())};
+}
+// Tempo litúrgico e cor de um dia qualquer (inclui os dias feriais).
+function litSeasonFor(dateStr){
+  const d=new Date(dateStr+'T12:00:00'),a=litAnchors(d.getFullYear());
+  if(d<=a.baptism||d>=a.christmas)return {season:'natal',color:'Branco'};
+  if(d>=a.advent)return {season:'advento',color:'Roxo'};
+  if(d>=a.ash&&d<a.easter)return {season:'quaresma',color:'Roxo'};
+  if(d>=a.easter&&d<=a.pentecost)return {season:'pascoa',color:d.getTime()===a.pentecost.getTime()?'Vermelho':'Branco'};
+  return {season:'tempocomum',color:'Verde'};
+}
+function buildLiturgicalYear(y){
+  const a=litAnchors(y),out={},E=a.easter,iso=d=>localISODate(d);
+  const put=(d,title,color,type)=>{const k=iso(d),s=litSeasonFor(k).season;out[k]={title,color,season:s,type,theme:''};};
+  // 1) Domingos
+  const christKing=litAdd(a.advent,-7);let ot=1;
+  for(let d=litDate(y,1,1);d.getFullYear()===y;d=litAdd(d,1)){
+    if(d.getDay()!==0)continue;
+    const base=litSeasonFor(iso(d)),diff=(x)=>Math.round((d-x)/86400000);
+    if(base.season==='advento'){const n=diff(a.advent)/7+1;put(d,`DOMINGO ${litRoman(n)} DO ADVENTO${n===3?' — GAUDETE':''}`,n===3?'Rosa/Roxo':'Roxo','Domingo');}
+    else if(base.season==='quaresma'){const n=(diff(a.ash)-4)/7+1;if(n<=5)put(d,`DOMINGO ${litRoman(n)} DA QUARESMA${n===4?' — LAETARE':''}`,n===4?'Rosa/Roxo':'Roxo','Domingo');}
+    else if(base.season==='pascoa'){const n=diff(E)/7+1;if(n>1&&n<7)put(d,`DOMINGO ${litRoman(n)} DA PÁSCOA`,'Branco','Domingo');}
+    else if(base.season==='tempocomum'){
+      ot=d<a.ash?Math.ceil(diff(a.baptism)/7)+1:34-Math.round((christKing-d)/604800000);
+      put(d,`DOMINGO ${litRoman(ot)} DO TEMPO COMUM`,'Verde','Domingo');
+    }
+  }
+  // 2) Festas e solenidades móveis
+  put(a.epiphany,'EPIFANIA DO SENHOR','Branco','Solenidade');
+  put(a.baptism,'BATISMO DO SENHOR','Branco','Festa');
+  put(a.ash,'QUARTA-FEIRA DE CINZAS','Roxo','Dia');
+  put(litAdd(E,-7),'DOMINGO DE RAMOS E DA PAIXÃO DO SENHOR','Vermelho','Domingo');
+  put(litAdd(E,-3),'QUINTA-FEIRA DA CEIA DO SENHOR','Branco','Tríduo');
+  put(litAdd(E,-2),'SEXTA-FEIRA DA PAIXÃO DO SENHOR','Vermelho','Tríduo');
+  put(litAdd(E,-1),'VIGÍLIA PASCAL','Branco','Tríduo');
+  put(E,'DOMINGO DE PÁSCOA DA RESSURREIÇÃO DO SENHOR','Branco','Solenidade');
+  put(litAdd(E,42),'ASCENSÃO DO SENHOR','Branco','Solenidade');
+  put(a.pentecost,'DOMINGO DE PENTECOSTES','Vermelho','Solenidade');
+  put(litAdd(E,56),'SANTÍSSIMA TRINDADE','Branco','Solenidade');
+  put(litAdd(E,60),'SANTÍSSIMO CORPO E SANGUE DE CRISTO','Branco','Solenidade');
+  const sacredHeart=iso(litAdd(E,68));
+  put(litAdd(E,68),'SAGRADO CORAÇÃO DE JESUS','Branco','Solenidade');
+  put(christKing,'NOSSO SENHOR JESUS CRISTO, REI DO UNIVERSO','Branco','Solenidade');
+  put(a.holyFamily,'SAGRADA FAMÍLIA DE JESUS, MARIA E JOSÉ','Branco','Festa');
+  // 3) Datas fixas (com transferências)
+  const fixed=(m,day,title,color,type)=>{
+    let d=litDate(y,m,day);const s=litSeasonFor(iso(d)).season;
+    if(m===3&&d>=litAdd(E,-7)&&d<=litAdd(E,7)) d=m===3&&day===19?litAdd(E,-8):litAdd(E,8);
+    else if(d.getDay()===0&&['advento','quaresma','pascoa'].includes(s)&&!(m===12&&day===8)) d=litAdd(d,1);
+    else if(iso(d)===sacredHeart) d=litAdd(d,-1);
+    put(d,title,color,type);
+  };
+  fixed(1,1,'SANTA MARIA, MÃE DE DEUS','Branco','Solenidade');
+  fixed(3,19,'SÃO JOSÉ','Branco','Solenidade');
+  fixed(3,25,'ANUNCIAÇÃO DO SENHOR','Branco','Solenidade');
+  fixed(6,24,'NASCIMENTO DE SÃO JOÃO BATISTA – SOLENIDADE','Branco','Solenidade');
+  fixed(6,29,'SÃO PEDRO E SÃO PAULO, APÓSTOLOS','Vermelho','Solenidade');
+  fixed(8,15,'ASSUNÇÃO DA VIRGEM SANTA MARIA – SOLENIDADE','Branco','Solenidade');
+  fixed(11,1,'TODOS OS SANTOS','Branco','Solenidade');
+  fixed(12,8,'IMACULADA CONCEIÇÃO DA VIRGEM SANTA MARIA','Branco','Solenidade');
+  fixed(12,25,'NATAL DO SENHOR','Branco','Solenidade');
+  // Festas que substituem o domingo quando coincidem com ele
+  [[2,2,'APRESENTAÇÃO DO SENHOR','Branco'],[8,6,'TRANSFIGURAÇÃO DO SENHOR','Branco'],[9,14,'EXALTAÇÃO DA SANTA CRUZ','Vermelho'],
+   [11,2,'COMEMORAÇÃO DE TODOS OS FIÉIS DEFUNTOS','Roxo'],[11,9,'DEDICAÇÃO DA BASÍLICA DE LATRÃO','Branco']]
+    .forEach(([m,day,t,c])=>{const d=litDate(y,m,day);if(d.getDay()===0||m===11&&day===2)put(d,t,c,'Festa');});
+  return out;
+}
+function extendLiturgicalCalendar(){
+  const now=new Date().getFullYear();
+  for(let y=2026;y<=now+2;y++){
+    Object.entries(buildLiturgicalYear(y)).forEach(([k,v])=>{if(!LITURGICAL_CALENDAR[k])LITURGICAL_CALENDAR[k]={...v,year:cycleForDate(k)};});
+  }
+}
+extendLiturgicalCalendar();
 
 function updateHeaderLiturgicalInfo(info) {
   const pill=document.getElementById('liturgicalInfoPill');
@@ -318,7 +409,7 @@ function updateLiturgicalFromDate() {
   const info=getLiturgicalInfo(dateInput.value), titleInput=document.getElementById('liturgicalTitle'), colorInput=document.getElementById('liturgicalColor'), cycle=document.getElementById('cycleDisplay');
   updateHeaderLiturgicalInfo(info);
   if(titleInput)titleInput.value=info.name||info.title||''; if(colorInput)colorInput.value=info.color||''; if(cycle)cycle.value=seasonLabel(info.time||info.season)+' / Ano '+(info.year||'A');
-  updateBodyLiturgicalClass(info.season);
+  updateBodyLiturgicalClass(info.season, info.color);
   const panel=document.getElementById('smartLiturgyContent');
   const r=(window.CORO_READINGS_2026&&window.CORO_READINGS_2026[dateInput.value])||{};
   const official='https://www.liturgia.pt/liturgiadiaria/dia.php?data='+dateInput.value.replace(/^0/,'').replace(/-0/g,'-');
@@ -327,14 +418,42 @@ function updateLiturgicalFromDate() {
 }
 function escSmart(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
-function updateBodyLiturgicalClass(season) {
+const LITURGICAL_COLOR_THEMES = {
+  verde:    { accent: '#2e6f40', soft: 'rgba(46, 111, 64, 0.11)',  border: 'rgba(46, 111, 64, 0.32)',  label: 'Verde' },
+  roxo:     { accent: '#5e3c78', soft: 'rgba(94, 60, 120, 0.12)',  border: 'rgba(94, 60, 120, 0.34)',  label: 'Roxo' },
+  branco:   { accent: '#b08d2a', soft: 'rgba(176, 141, 42, 0.12)', border: 'rgba(176, 141, 42, 0.36)', label: 'Branco / Dourado' },
+  dourado:  { accent: '#b08d2a', soft: 'rgba(176, 141, 42, 0.12)', border: 'rgba(176, 141, 42, 0.36)', label: 'Dourado' },
+  vermelho: { accent: '#9e2a2b', soft: 'rgba(158, 42, 43, 0.12)',  border: 'rgba(158, 42, 43, 0.34)',  label: 'Vermelho' },
+  rosa:     { accent: '#b85d7c', soft: 'rgba(184, 93, 124, 0.12)', border: 'rgba(184, 93, 124, 0.34)', label: 'Rosa' }
+};
+
+function resolveLiturgicalTheme(season, color) {
+  const c = normSmart(color || '');
+  if (c.includes('rosa')) return LITURGICAL_COLOR_THEMES.rosa;
+  if (c.includes('vermelho')) return LITURGICAL_COLOR_THEMES.vermelho;
+  if (c.includes('branco') || c.includes('dourado')) return LITURGICAL_COLOR_THEMES.branco;
+  if (c.includes('roxo')) return LITURGICAL_COLOR_THEMES.roxo;
+  if (c.includes('verde')) return LITURGICAL_COLOR_THEMES.verde;
+  const s = normSmart(season || '');
+  if (s.includes('advento') || s.includes('quaresma')) return LITURGICAL_COLOR_THEMES.roxo;
+  if (s.includes('natal') || s.includes('pascoa')) return LITURGICAL_COLOR_THEMES.branco;
+  return LITURGICAL_COLOR_THEMES.verde;
+}
+
+function updateBodyLiturgicalClass(season, color = '') {
   document.body.className = document.body.className
     .replace(/liturgic-\w+/g, '')
     .trim();
-  
+
   if (season) {
     document.body.classList.add(`liturgic-${season}`);
   }
+  const theme = resolveLiturgicalTheme(season, color);
+  const root = document.documentElement;
+  root.style.setProperty('--accent', theme.accent);
+  root.style.setProperty('--accent-soft', theme.soft);
+  root.style.setProperty('--accent-border', theme.border);
+  document.body.dataset.liturgicalColor = normSmart(color || theme.label);
 }
 
 function getSongByTitle(title,author=''){
@@ -522,16 +641,25 @@ function autoApplyLyricsToPart(partId) {
     btns.appendChild(status);
   }
 
+  const lu = typeof lastUse === 'function' ? lastUse(title) : null;
+  let repeatHtml = '';
+  if (lu && lu.date) {
+    const days = Math.max(0, Math.round((Date.now() - new Date(lu.date + 'T12:00:00').getTime()) / 86400000));
+    if (days <= 60) {
+      repeatHtml = ` <span class="coro-repeat-badge ${days <= 30 ? 'is-recent' : ''}" title="Última utilização: ${escSmart(lu.date)}">↻ Usado há ${days}d</span>`;
+    }
+  }
+
   if (lyrics) {
     partLyricsOverrides[partId] = lyrics;
-    if (status) status.innerHTML = '✓ Letra preenchida automaticamente';
+    if (status) status.innerHTML = `✓ Letra preenchida automaticamente${repeatHtml}`;
   } else {
     delete partLyricsOverrides[partId];
     if (status) {
       const googleQuery = encodeURIComponent(`"${title}" ${author ? '"' + author + '"' : ''} letra`);
       const googleUrl = `https://www.google.com/search?q=${googleQuery}`;
       const laudateUrl = getLaudateUrl(song || title, author);
-      status.innerHTML = `⚠️ Sem letra guardada — <a href="${escSmart(laudateUrl)}" target="_blank" rel="noopener noreferrer">Laudate</a> · <a href="${escSmart(googleUrl)}" target="_blank" rel="noopener noreferrer">Google</a>`;
+      status.innerHTML = `⚠️ Sem letra guardada — <a href="${escSmart(laudateUrl)}" target="_blank" rel="noopener noreferrer">Laudate</a> · <a href="${escSmart(googleUrl)}" target="_blank" rel="noopener noreferrer">Google</a>${repeatHtml}`;
     }
   }
 }
@@ -864,6 +992,7 @@ function parseCsvText(text) {
 }
 
 function useCatalogRows(rows, source='catálogo') {
+  rows=(rows||[]).filter(r=>/[\p{L}\p{N}]/u.test(getSongTitle(r)));
   if(!Array.isArray(rows) || !rows.length){
     document.getElementById('catalogStatus')?.replaceChildren(document.createTextNode('Nenhum cântico encontrado.'));
     songs=[]; populateProgramSelects(); renderSongsTable(); return;
@@ -1554,7 +1683,7 @@ function buildProgramShareData(){
   return {record,info,songs:songsForProgram,text:lines.filter(Boolean).join('\n')};
 }
 function buildProgramDossierHtml(data){
-  const logo=new URL('logo_light.png',location.href).href;
+  const logo=new URL('logo_clean.png',location.href).href;
   const r=data.record, info=data.info||{};
   return `<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escSmart(r.title||'Programa litúrgico')}</title><style>body{font-family:Arial,sans-serif;max-width:900px;margin:auto;padding:24px;color:#172033}header{display:flex;gap:18px;align-items:center;border-bottom:2px solid #dbe4ef;padding-bottom:16px}header img{width:90px;height:90px;object-fit:contain}h1{margin:0 0 4px}h2{margin:22px 0 6px;color:#1769aa}.song{padding:12px 0;border-bottom:1px solid #e5e7eb}.meta{color:#667085;font-size:13px}.lyrics{white-space:pre-wrap;line-height:1.55;margin-top:8px}.links a{margin-right:12px;font-size:13px}a{color:#1769aa}</style></head><body><header><img src="${escSmart(logo)}"><div><h1>${escSmart(r.title||'Programa litúrgico')}</h1><div>${escSmart(r.date||'')}${info.year?' · Ano '+escSmart(info.year):''}</div>${r.salmista?'<div>🎙️ '+escSmart(r.salmista)+'</div>':''}${r.organista?'<div>🎹 '+escSmart(r.organista)+'</div>':''}</div></header><p>${escSmart(r.extraTheme||'')}</p>${data.songs.map(x=>`<section class="song"><h2>${escSmart(x.part)} — ${escSmart(x.title)}</h2><div class="meta">${escSmart(x.author||'Autor não indicado')}</div>${x.lyrics?`<div class="lyrics">${escSmart(x.lyrics)}</div>`:'<div class="meta">Letra não guardada localmente — consultar fonte online.</div>'}<div class="links">${x.score?`<a href="${escSmart(x.score)}" target="_blank">📄 Abrir partitura</a>`:''}<a href="${escSmart(x.links.laudate)}" target="_blank">📖 Laudate</a><a href="${escSmart(x.links.cantolico)}" target="_blank">✝️ Cantólico</a><a href="${escSmart(x.links.canto)}" target="_blank">🎼 O Canto na Liturgia</a></div></section>`).join('')}<footer style="margin-top:24px;font-size:12px;color:#667085">Coro Paroquial São João Batista de Rio Caldo · Gerado pelo Coro Litúrgico 5.0</footer></body></html>`;
 }
@@ -1625,7 +1754,7 @@ function renderHistory() {
         <div style="display: flex; justify-content: space-between; align-items: start;">
           <div>
             <strong>${formatted}</strong><br>
-            <span style="color: #666;">${record.title}</span>
+            <span style="color: #666;">${escSmart(record.title)}</span>
           </div>
           <div style="display: flex; gap: 0.5rem;">
             <button class="btn small" onclick="loadHistoryItem(${index})">📝 Carregar</button>
@@ -2194,7 +2323,7 @@ function buildRehearsalMessage(){
 function initRehearsal(){
   populateRehearsalPrograms();
   const date=document.getElementById('rehearsalDate');
-  if(date && !date.value){const d=new Date(); d.setDate(d.getDate()+1); date.value=d.toISOString().split('T')[0];}
+  if(date && !date.value){const d=new Date(); d.setDate(d.getDate()+1); date.value=localISODate(d);}
   document.getElementById('rehearsalWhatsAppBtn')?.addEventListener('click',()=>{const r=buildRehearsalMessage(); if(!r.record){alert(r.text);return;} window.open('https://wa.me/?text='+encodeURIComponent(r.text),'_blank','noopener');});
   document.getElementById('rehearsalEmailBtn')?.addEventListener('click',()=>{const r=buildRehearsalMessage(); if(!r.record){alert(r.text);return;} const subject=encodeURIComponent('Ensaio — '+(r.record.title||'Programa')); window.location.href=`mailto:?subject=${subject}&body=${encodeURIComponent(r.text)}`;});
 }
@@ -2287,7 +2416,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const dateInput = document.getElementById('date');
   if (dateInput) {
     // Define data de hoje
-    dateInput.value = new Date().toISOString().split('T')[0];
+    dateInput.value = localISODate();
     updateLiturgicalFromDate();
     
     dateInput.addEventListener('change', ()=>{updateLiturgicalFromDate();renderProgramAssistant();});
@@ -2516,7 +2645,7 @@ function buildLeafletV4Html(draft){
   const r=draft.record||{};
   const dt=r.date?new Date(r.date+'T00:00:00').toLocaleDateString('pt-PT',{day:'numeric',month:'long',year:'numeric'}):'';
   const info=getLiturgicalInfo(r.date)||{};
-  const logo=new URL('logo_light.png',location.href).href;
+  const logo=new URL('logo_clean.png',location.href).href;
   const image=draft.image||'';
   const [left,right]=leafletV4SplitColumns(draft.items||[]);
   const manualDensity = draft.density || document.getElementById('leafletEditorDensity')?.value || 'auto';
@@ -2649,7 +2778,7 @@ document.addEventListener('DOMContentLoaded',()=>{initLeafletsV4Save();});
 
 // Backup completo dos dados locais — 4.0
 function coroBackupPayload(){
-  const keys=['coroHistory','coroLeaflets','coroSongUsage','coroSongUsage_v1','coroPeople','coroLyrics_'];
+  const keys=['coroHistory','coroLeaflets','coroSongUsage','coroSongUsage_v1','coroPeople','coroLyrics_','coroCustomSongs','coroSundayImage'];
   const data={version:'4.0',exportedAt:new Date().toISOString(),storage:{}};
   for(let i=0;i<localStorage.length;i++){
     const k=localStorage.key(i); if(!k)continue;
@@ -2659,9 +2788,12 @@ function coroBackupPayload(){
   return data;
 }
 function exportCoroBackup(){
+  localStorage.setItem('coroLastBackup', new Date().toISOString());
+  const rem = document.getElementById('coroBackupReminder');
+  if (rem) rem.remove();
   const blob=new Blob([JSON.stringify(coroBackupPayload(),null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob); const a=document.createElement('a');
-  a.href=url;a.download='coro-liturgico-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+  a.href=url;a.download='coro-liturgico-backup-'+localISODate()+'.json';a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function importCoroBackup(file){
@@ -2716,3 +2848,108 @@ function refreshPartituraPreviewButtons(){
 }
 
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',initMediaPreview);}else{initMediaPreview();}
+
+// ============================================
+// MELHORIAS V2: Tema Dinâmico, Navegação de Datas,
+// Aviso de Repetição, Lembrete de Backup & Mobile
+// ============================================
+function injectCoroV2Styles() {
+  if (document.getElementById('coroV2Styles')) return;
+  const style = document.createElement('style');
+  style.id = 'coroV2Styles';
+  style.textContent = `
+    :root { --accent: #2e6f40; --accent-soft: rgba(46, 111, 64, 0.11); --accent-border: rgba(46, 111, 64, 0.32); }
+    .btn:not(.secondary), .tabs button.active, .tabs-more button.active {
+      background-color: var(--accent) !important;
+      border-color: var(--accent) !important;
+      color: #fff !important;
+    }
+    #liturgicalInfoPill {
+      background-color: var(--accent-soft) !important;
+      border: 1px solid var(--accent-border) !important;
+      transition: background-color .25s ease, border-color .25s ease;
+    }
+    .coro-date-nav {
+      display: inline-flex; gap: 6px; flex-wrap: wrap; margin-left: 6px; vertical-align: middle;
+    }
+    .coro-date-nav button {
+      padding: 4px 10px; font-size: 0.8rem; border-radius: 6px;
+      border: 1px solid var(--accent-border); background: var(--accent-soft);
+      color: inherit; cursor: pointer;
+    }
+    .coro-date-nav button:hover { background: var(--accent); color: #fff; }
+    .coro-repeat-badge {
+      display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+      font-size: 0.72rem; background: rgba(234, 179, 8, 0.18); color: #854d0e;
+    }
+    .coro-repeat-badge.is-recent {
+      background: rgba(220, 38, 38, 0.15); color: #991b1b; font-weight: 600;
+    }
+    .coro-backup-reminder {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 14px; margin: 8px 0; border-radius: 8px; font-size: 0.85rem;
+      background: var(--accent-soft); border: 1px solid var(--accent-border);
+    }
+    @media (max-width: 768px) {
+      header, .app-header, .topbar {
+        position: sticky; top: 0; z-index: 50;
+        backdrop-filter: blur(8px);
+        padding-top: 6px !important; padding-bottom: 6px !important;
+      }
+      #liturgicalInfoPill { font-size: 0.75rem !important; padding: 2px 8px !important; }
+      .coro-date-nav { display: flex; margin-left: 0; margin-top: 6px; }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function initQuickDateNav() {
+  const dateInput = document.getElementById('date');
+  if (!dateInput || document.getElementById('coroQuickDateNav')) return;
+  const wrap = document.createElement('span');
+  wrap.id = 'coroQuickDateNav';
+  wrap.className = 'coro-date-nav';
+  wrap.innerHTML = `
+    <button type="button" data-qdate="prev">← -7d</button>
+    <button type="button" data-qdate="nextSunday">Próximo Domingo</button>
+    <button type="button" data-qdate="next">+7d →</button>
+  `;
+  dateInput.insertAdjacentElement('afterend', wrap);
+
+  const shiftDays = (days) => {
+    const base = dateInput.value ? new Date(dateInput.value + 'T12:00:00') : new Date();
+    base.setDate(base.getDate() + days);
+    dateInput.value = localISODate(base);
+    dateInput.dispatchEvent(new Event('change'));
+  };
+
+  wrap.querySelector('[data-qdate="prev"]')?.addEventListener('click', () => shiftDays(-7));
+  wrap.querySelector('[data-qdate="next"]')?.addEventListener('click', () => shiftDays(7));
+  wrap.querySelector('[data-qdate="nextSunday"]')?.addEventListener('click', () => {
+    const d = new Date();
+    const diff = (7 - d.getDay()) % 7 || 7;
+    d.setDate(d.getDate() + diff);
+    dateInput.value = localISODate(d);
+    dateInput.dispatchEvent(new Event('change'));
+  });
+}
+
+function initBackupReminder() {
+  const last = localStorage.getItem('coroLastBackup');
+  const days = last ? Math.floor((Date.now() - new Date(last).getTime()) / 86400000) : 999;
+  if (days < 30 || document.getElementById('coroBackupReminder')) return;
+  const anchor = document.querySelector('main') || document.body;
+  const banner = document.createElement('div');
+  banner.id = 'coroBackupReminder';
+  banner.className = 'coro-backup-reminder';
+  const msg = last ? `Passaram ${days} dias desde a última cópia de segurança.` : 'Ainda não exportou uma cópia de segurança das suas letras e programas.';
+  banner.innerHTML = `<span>💾 ${escSmart(msg)}</span><button type="button" class="btn small" id="coroQuickBackupBtn">Exportar agora</button>`;
+  anchor.prepend(banner);
+  document.getElementById('coroQuickBackupBtn')?.addEventListener('click', () => exportCoroBackup());
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  injectCoroV2Styles();
+  initQuickDateNav();
+  initBackupReminder();
+});

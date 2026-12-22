@@ -2135,6 +2135,16 @@ main > .card:has(.clean-nav){position:relative!important;}
 <style id="coro-v68-profile">
 .song-profile-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;margin:.8rem 0}.song-profile-item{padding:.7rem .8rem;background:var(--bg-soft,#f7f9fb);border:1px solid var(--border,#e5e7eb);border-radius:.55rem}.song-profile-item b{display:block;font-size:.78rem;color:#5b6470;margin-bottom:.2rem}.song-profile-section{margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--border,#e5e7eb)}.song-profile-tags{display:flex;gap:.35rem;flex-wrap:wrap}.song-profile-tag{display:inline-flex;padding:.28rem .5rem;border-radius:999px;background:#eef5ff;border:1px solid #d9e7fb;font-size:.78rem}.song-profile-actions{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:1rem}.song-profile-history{max-height:260px;overflow:auto}.song-profile-history-row{display:flex;justify-content:space-between;gap:.6rem;padding:.45rem 0;border-bottom:1px solid #edf0f3;font-size:.86rem}@media(max-width:700px){.song-profile-grid{grid-template-columns:1fr}}
 </style>
+<style id="coro-fixes-2026-12">
+.program-moments-picker,.program-moments-grid label{background:var(--card);border-color:var(--border-subtle)}
+#liturgicalInfoPill,#liturgicalInfoPill *{color:inherit!important;opacity:1!important}
+.program-moments-head,.program-moments-grid label{border-color:var(--border-subtle)}
+#songsTableContainer{overflow-x:auto;max-width:100%}
+.dashboard-v3,.dash-top,.dash-lists,.dash-card{min-width:0}
+@media(max-width:850px){.dash-top,.dash-lists{grid-template-columns:minmax(0,1fr)!important}.dashboard-v3{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:768px){.row>.col{flex-basis:auto!important}}
+@media(max-width:520px){.dash-actions{grid-template-columns:repeat(2,minmax(0,1fr))!important}.dash-action{min-width:0;overflow-wrap:anywhere}}
+</style>
 </head>
 <body>
 <header>

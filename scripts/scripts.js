@@ -499,19 +499,40 @@ function autoLoadLyricsForPart(partId){
   const song=getSelectedSongForPart(partId)||getSongByTitle(title);
   return getSongLyrics(song||title);
 }
-function autoApplyLyricsToPart(partId){
-  const title=document.getElementById(partId)?.value||'';
-  if(!title)return;
-  const song=getSelectedSongForPart(partId)||getSongByTitle(title);
-  const lyrics=getSongLyrics(song||title);
-  if(lyrics){
-    partLyricsOverrides[partId]=lyrics;
-    let status=document.getElementById('lyricsStatus_'+partId);
-    if(!status){
-      const btns=document.querySelector(`.program-buttons .program-lyrics-btn[data-part-id="${partId}"]`)?.parentElement;
-      if(btns){status=document.createElement('span');status.id='lyricsStatus_'+partId;status.className='tiny muted lyrics-auto-status';btns.appendChild(status);}
+function autoApplyLyricsToPart(partId) {
+  const title = document.getElementById(partId)?.value || '';
+  const btns = document.querySelector(`.program-buttons .program-lyrics-btn[data-part-id="${partId}"]`)?.parentElement;
+  let status = document.getElementById('lyricsStatus_' + partId);
+
+  if (!title) {
+    delete partLyricsOverrides[partId];
+    if (status) status.remove();
+    return;
+  }
+
+  const song = getSelectedSongForPart(partId) || getSongByTitle(title);
+  const author = getSongAuthor(song);
+  const lyrics = getSongLyrics(song || title, author);
+
+  if (!status && btns) {
+    status = document.createElement('span');
+    status.id = 'lyricsStatus_' + partId;
+    status.className = 'tiny muted lyrics-auto-status';
+    status.style.marginLeft = '6px';
+    btns.appendChild(status);
+  }
+
+  if (lyrics) {
+    partLyricsOverrides[partId] = lyrics;
+    if (status) status.innerHTML = '✓ Letra preenchida automaticamente';
+  } else {
+    delete partLyricsOverrides[partId];
+    if (status) {
+      const googleQuery = encodeURIComponent(`"${title}" ${author ? '"' + author + '"' : ''} letra`);
+      const googleUrl = `https://www.google.com/search?q=${googleQuery}`;
+      const laudateUrl = getLaudateUrl(song || title, author);
+      status.innerHTML = `⚠️ Sem letra guardada — <a href="${escSmart(laudateUrl)}" target="_blank" rel="noopener noreferrer">Laudate</a> · <a href="${escSmart(googleUrl)}" target="_blank" rel="noopener noreferrer">Google</a>`;
     }
-    if(status)status.textContent='✓ Letra associada automaticamente';
   }
 }
 function localISODate(d=new Date()){
@@ -2202,7 +2223,20 @@ function initLegacyProgramButtons(){
     modal.hidden=false; modal.dataset.partId=part;
   }));
   document.getElementById('programLyricsCancelBtn')?.addEventListener('click',()=>{document.getElementById('programLyricsModal').hidden=true;});
-  document.getElementById('programLyricsSaveBtn')?.addEventListener('click',()=>{const modal=document.getElementById('programLyricsModal'),part=modal?.dataset.partId,title=document.getElementById(part)?.value,ta=document.getElementById('programLyricsTextarea');if(!modal||!title)return;const song=getSelectedSongForPart(part)||getSongByTitle(title); saveSongLyrics(title,getSongAuthor(song),ta?.value||'');modal.hidden=true;alert('Letra guardada neste dispositivo.');});
+  document.getElementById('programLyricsSaveBtn')?.addEventListener('click', () => {
+    const modal = document.getElementById('programLyricsModal');
+    const part = modal?.dataset.partId;
+    const title = document.getElementById(part)?.value;
+    const ta = document.getElementById('programLyricsTextarea');
+    if (!modal || !title) return;
+
+    const song = getSelectedSongForPart(part) || getSongByTitle(title);
+    saveSongLyrics(title, getSongAuthor(song), (ta?.value || '').trim());
+    autoApplyLyricsToPart(part);
+    refreshProgramLyricsSourceIndicators();
+    modal.hidden = true;
+    alert('Letra guardada! Da próxima vez que selecionares este cântico, preenche automaticamente.');
+  });
   document.querySelectorAll('.program-media-btn').forEach(btn=>btn.addEventListener('click',()=>{
     const title=document.getElementById(btn.dataset.partId)?.value; if(!title){alert('Escolha primeiro um cântico.');return;}
     const song=(songs||[]).find(s=>normSmart(getSongTitle(s))===normSmart(title));

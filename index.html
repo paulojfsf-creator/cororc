@@ -3291,6 +3291,15 @@ window.CORO_LIT2026={
         <div id="leafletEditorFitNotice" class="leaflet-fit-notice ok">✓ O conteúdo está dentro de um volume confortável para A4 em duas colunas.</div>
       </div>
       <div class="leaflet-editor-actions">
+        <label class="small" style="display:inline-flex;align-items:center;gap:.35rem;">
+          Escala:
+          <select id="leafletEditorDensity" class="btn secondary small">
+            <option value="auto">Auto</option>
+            <option value="normal">Normal</option>
+            <option value="compact">Compacto</option>
+            <option value="ultra-compact">Ultra-compacto</option>
+          </select>
+        </label>
         <button type="button" class="btn secondary small" id="leafletEditorReset">Repor letras originais</button>
         <button type="button" class="btn secondary small" id="leafletEditorPreview">Pré-visualizar</button>
         <button type="button" class="btn secondary small" id="leafletEditorSave">Guardar</button>

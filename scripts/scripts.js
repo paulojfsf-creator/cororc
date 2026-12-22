@@ -1238,24 +1238,61 @@ function liturgicalDiagnostics(){
 }
 window.CORO_LITURGICAL_6_DIAGNOSTICS=liturgicalDiagnostics;
 
-function smartSuggestions(partId){
- const used=currentProgramTitles(partId), date=document.getElementById('date')?.value||'';
- const all=(songs||[]).filter(s=>!used.has(normSmart(getSongTitle(s))));
- const official=getMusicProposals(date,partId).map(x=>normSmart(x[0]));
- // Regra fundamental: uma proposta oficial pode ser usada mesmo que o catálogo local
- // ainda não tenha metadados de celebração preenchidos para esse cântico.
- const officialSongs=official.length?all.filter(s=>official.includes(normSmart(getSongTitle(s)))):[];
- // Depois entram apenas cânticos com associação litúrgica concreta já registada no catálogo.
- const associated=all.filter(s=>!official.includes(normSmart(getSongTitle(s))) && exactLiturgicalAssociation(s,partId));
- // Se não houver associação local, NÃO inventamos sugestões por palavras-chave/tempo litúrgico.
- const ranked=[...officialSongs,...associated]
-   .map(s=>({s,meta:smartReasonScore(s,partId)}))
-   .sort((a,b)=>{
-      const ao=official.includes(normSmart(getSongTitle(a.s)))?1:0;
-      const bo=official.includes(normSmart(getSongTitle(b.s)))?1:0;
-      return bo-ao || b.meta.score-a.meta.score;
-   });
- return ranked.slice(0,8);
+function smartSuggestions(partId) {
+  const used = currentProgramTitles(partId);
+  const date = document.getElementById('date')?.value || '';
+  const info = getLiturgicalInfo(date);
+  const all = (songs || []).filter(s => !used.has(normSmart(getSongTitle(s))));
+  const official = getMusicProposals(date, partId).map(x => normSmart(x[0]));
+
+  // Nível 1: Propostas oficiais (Cantoral Nacional / Laudate)
+  const officialSongs = official.length
+    ? all.filter(s => official.includes(normSmart(getSongTitle(s))))
+    : [];
+
+  // Nível 2: Associação exata à celebração ou histórico
+  const associated = all.filter(
+    s => !official.includes(normSmart(getSongTitle(s))) && exactLiturgicalAssociation(s, partId)
+  );
+
+  // Nível 3: Fallback inteligente por momento + tempo litúrgico
+  // Só entra se os níveis 1 e 2 devolverem menos de 4 sugestões
+  let fallback = [];
+  if (officialSongs.length + associated.length < 4 && partId !== 'salmo') {
+    const label = normSmart((PROGRAM_PARTS.find(p => p.id === partId) || {}).label || '');
+    const season = normSmart(info.time || info.season || '');
+    const seasonAliases = {
+      tempocomum: 'tempo comum',
+      pascoa: 'tempo pascal',
+      quaresma: 'quaresma',
+      advento: 'advento',
+      natal: 'tempo do natal'
+    };
+    const targetSeason = seasonAliases[season] || season;
+    const alreadyIn = new Set([...officialSongs, ...associated].map(s => normSmart(getSongTitle(s))));
+
+    fallback = all.filter(s => {
+      if (alreadyIn.has(normSmart(getSongTitle(s)))) return false;
+      const m = normSmart(songMoment(s));
+      const obs = normSmart(s.Observações || s.Observacoes || '');
+      const tempo = normSmart(s.Tempo || '');
+      const momentMatch = (m && (m === label || m.includes(label) || label.includes(m))) || (label && obs.includes(label));
+      const seasonMatch = targetSeason && (tempo.includes(targetSeason) || targetSeason.includes(tempo));
+      return momentMatch || seasonMatch;
+    });
+  }
+
+  const ranked = [
+    ...officialSongs.map(s => ({ s, tier: 3, meta: smartReasonScore(s, partId) })),
+    ...associated.map(s => ({ s, tier: 2, meta: smartReasonScore(s, partId) })),
+    ...fallback.map(s => {
+      const meta = smartReasonScore(s, partId);
+      meta.reasons.push('sugestão por momento/tempo');
+      return { s, tier: 1, meta };
+    })
+  ].sort((a, b) => b.tier - a.tier || b.meta.score - a.meta.score);
+
+  return ranked.slice(0, 8);
 }
 function getLaudateCelebrationUrl(date){
  const info=getLiturgicalInfo(date||'');
@@ -1423,20 +1460,23 @@ function renderProgramAssistant(){
     renderProgramAssistant();
   });
 }
-function fillProgramWithSuggestions(){
-  const selected=selectedProgramMap();
-  assistantParts().forEach(p=>{
-    if(!selected[p.id]){
-      const candidates=smartSuggestions(p.id);
-      const best=candidates[0];
-      const meta=best?assistantScore(best.s,p.id,selected):null;
-      if(best && meta && (best.s && (getMusicProposals(document.getElementById('date')?.value||'',p.id).length || exactLiturgicalAssociation(best.s,p.id))) && meta.score>=48){
-        useSongInPart(p.id,getSongTitle(best.s),getSongAuthor(best.s),true);
-        selected[p.id]=getSongTitle(best.s);
+function fillProgramWithSuggestions() {
+  const selected = selectedProgramMap();
+  let filled = 0;
+  assistantParts().forEach(p => {
+    if (!selected[p.id]) {
+      const best = smartSuggestions(p.id)[0];
+      if (best && best.meta.score >= 25) {
+        useSongInPart(p.id, getSongTitle(best.s), getSongAuthor(best.s), true);
+        selected[p.id] = getSongTitle(best.s);
+        filled++;
       }
     }
   });
   renderProgramAssistant();
+  if (!filled) {
+    alert('Não foram encontrados cânticos adicionais adequados para preencher as secções vazias.');
+  }
 }
 function refreshProgramLyricsSourceIndicators(){
   PROGRAM_PARTS.forEach(p=>{
@@ -2179,10 +2219,7 @@ function buildAssemblyLeaflet(includeLyrics=true){
   const lyrics=parts.map(p=>{const t=record.program[p.id], song=getSelectedSongForPart(p.id)||getSongByTitle(t), l=getSongLyrics(song||t);return l?`<div style="margin:1rem 0"><strong>${escSmart(p.label)} — ${escSmart(t)}</strong><div style="white-space:pre-wrap;margin-top:.4rem">${escSmart(l)}</div></div>`:''}).join('');
   return html.replace('</div></div>',lyrics+'</div></div>');
 }
-function initAssemblyButtons(){
-  document.getElementById('assemblySheetBtn')?.addEventListener('click',()=>printHtml(buildAssemblyLeaflet(true),'Folheto da assembleia'));
-  document.getElementById('assemblySheetBtnNoLyrics')?.addEventListener('click',()=>printHtml(buildAssemblyLeaflet(false),'Folheto da assembleia'));
-}
+
 function printHtml(content,title='Coro Litúrgico'){
   const w=window.open('','_blank','width=900,height=800'); if(!w){alert('O navegador bloqueou a janela de impressão. Permita pop-ups para este site.');return;}
   w.document.write(`<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>${escSmart(title)}</title><style>body{font-family:Arial,sans-serif;padding:20mm;line-height:1.5} @media print{body{padding:10mm}}</style></head><body>${content}</body></html>`);w.document.close();w.focus();setTimeout(()=>w.print(),250);
@@ -2291,35 +2328,60 @@ function leafletV4DefaultItems(includeLyrics=true){
   });
 }
 
-function leafletV4RenderList(){
-  const list=document.getElementById('leafletEditorList');
-  if(!list||!leafletV4Draft)return;
-  const items=leafletV4Draft.items||[];
-  list.innerHTML=items.length ? items.map((item,i)=>`
-    <article class="leaflet-editor-item ${item.include?'':'is-off'}" data-index="${i}">
+function leafletV4RenderList() {
+  const list = document.getElementById('leafletEditorList');
+  if (!list || !leafletV4Draft) return;
+  const items = leafletV4Draft.items || [];
+
+  list.innerHTML = items.length ? items.map((item, i) => {
+    const laudateUrl = getLaudateUrl(item.title || '', item.author || '');
+    return `
+    <article class="leaflet-editor-item ${item.include ? '' : 'is-off'}" data-index="${i}">
       <div class="leaflet-editor-item-head">
         <div class="leaflet-editor-fields">
-          <input class="leaflet-editor-title-input" value="${escSmart(item.title||'')}" aria-label="Título do cântico">
-          <input class="leaflet-editor-author-input" value="${escSmart(item.author||'')}" aria-label="Autor do cântico" placeholder="Autor">
+          <input class="leaflet-editor-title-input" value="${escSmart(item.title || '')}" aria-label="Título do cântico">
+          <input class="leaflet-editor-author-input" value="${escSmart(item.author || '')}" aria-label="Autor do cântico" placeholder="Autor">
           <div class="leaflet-editor-meta">${escSmart(item.moment)}</div>
         </div>
         <div class="leaflet-editor-item-actions">
-          <label class="leaflet-editor-check"><input type="checkbox" class="leaflet-include" ${item.include?'checked':''}> incluir</label>
-          <button type="button" class="btn secondary tiny" data-move-up="${i}" ${i===0?'disabled':''} aria-label="Mover para cima">↑</button>
-          <button type="button" class="btn secondary tiny" data-move-down="${i}" ${i===items.length-1?'disabled':''} aria-label="Mover para baixo">↓</button>
+          <a class="btn secondary tiny" href="${escSmart(laudateUrl)}" target="_blank" rel="noopener noreferrer" title="Abrir letra no Laudate">📖 Laudate</a>
+          <label class="leaflet-editor-check"><input type="checkbox" class="leaflet-include" ${item.include ? 'checked' : ''}> incluir</label>
+          <button type="button" class="btn secondary tiny" data-move-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Mover para cima">↑</button>
+          <button type="button" class="btn secondary tiny" data-move-down="${i}" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Mover para baixo">↓</button>
         </div>
       </div>
-      <textarea class="leaflet-lyrics" aria-label="Letra de ${escSmart(item.title||'cântico')}">${escSmart(item.lyrics||'')}</textarea>
-    </article>`).join('') : '<div class="leaflet-editor-empty">Não existem cânticos preenchidos no programa.</div>';
+      <textarea class="leaflet-lyrics" aria-label="Letra de ${escSmart(item.title || 'cântico')}">${escSmart(item.lyrics || '')}</textarea>
+    </article>`;
+  }).join('') : '<div class="leaflet-editor-empty">Não existem cânticos preenchidos no programa.</div>';
 
-  list.querySelectorAll('.leaflet-editor-item').forEach((el,i)=>{
-    el.querySelector('.leaflet-lyrics')?.addEventListener('input',e=>{leafletV4Draft.items[i].lyrics=e.target.value;leafletV4UpdateLivePreview();leafletV4UpdateFitNotice();});
-    el.querySelector('.leaflet-editor-title-input')?.addEventListener('input',e=>{leafletV4Draft.items[i].title=e.target.value;leafletV4UpdateLivePreview();});
-    el.querySelector('.leaflet-editor-author-input')?.addEventListener('input',e=>{leafletV4Draft.items[i].author=e.target.value;leafletV4UpdateLivePreview();});
-    el.querySelector('.leaflet-include')?.addEventListener('change',e=>{leafletV4Draft.items[i].include=e.target.checked;el.classList.toggle('is-off',!e.target.checked);leafletV4UpdateLivePreview();leafletV4UpdateFitNotice();});
+  list.querySelectorAll('.leaflet-editor-item').forEach((el, i) => {
+    el.querySelector('.leaflet-lyrics')?.addEventListener('input', e => {
+      leafletV4Draft.items[i].lyrics = e.target.value;
+      leafletV4UpdateLivePreview();
+      leafletV4UpdateFitNotice();
+    });
+    el.querySelector('.leaflet-editor-title-input')?.addEventListener('input', e => {
+      leafletV4Draft.items[i].title = e.target.value;
+      const link = el.querySelector('a[title="Abrir letra no Laudate"]');
+      if (link) link.href = getLaudateUrl(leafletV4Draft.items[i].title, leafletV4Draft.items[i].author);
+      leafletV4UpdateLivePreview();
+    });
+    el.querySelector('.leaflet-editor-author-input')?.addEventListener('input', e => {
+      leafletV4Draft.items[i].author = e.target.value;
+      const link = el.querySelector('a[title="Abrir letra no Laudate"]');
+      if (link) link.href = getLaudateUrl(leafletV4Draft.items[i].title, leafletV4Draft.items[i].author);
+      leafletV4UpdateLivePreview();
+    });
+    el.querySelector('.leaflet-include')?.addEventListener('change', e => {
+      leafletV4Draft.items[i].include = e.target.checked;
+      el.classList.toggle('is-off', !e.target.checked);
+      leafletV4UpdateLivePreview();
+      leafletV4UpdateFitNotice();
+    });
   });
-  list.querySelectorAll('[data-move-up]').forEach(b=>b.addEventListener('click',()=>leafletV4Move(Number(b.dataset.moveUp),-1)));
-  list.querySelectorAll('[data-move-down]').forEach(b=>b.addEventListener('click',()=>leafletV4Move(Number(b.dataset.moveDown),1)));
+
+  list.querySelectorAll('[data-move-up]').forEach(b => b.addEventListener('click', () => leafletV4Move(Number(b.dataset.moveUp), -1)));
+  list.querySelectorAll('[data-move-down]').forEach(b => b.addEventListener('click', () => leafletV4Move(Number(b.dataset.moveDown), 1)));
   leafletV4UpdateFitNotice();
   leafletV4UpdateLivePreview();
 }
@@ -2378,22 +2440,33 @@ function leafletV4CollectDraft(){
   return leafletV4Draft;
 }
 
-function leafletV4Estimate(item){
-  const chars=(item.title?.length||0)+(item.author?.length||0)+(item.lyrics?.length||0);
-  return 10 + Math.ceil(chars/72);
+function leafletV4Estimate(item) {
+  const titleLines = Math.max(1, Math.ceil((item.title?.length || 0) / 34));
+  const authorLines = item.author ? 1 : 0;
+  const rawLines = String(item.lyrics || '').split(/\r?\n/);
+  const lyricLines = rawLines.reduce((sum, line) => {
+    if (!line.trim()) return sum + 0.6;
+    return sum + Math.max(1, Math.ceil(line.length / 44));
+  }, 0);
+  return titleLines * 1.4 + authorLines * 1.0 + lyricLines + 2.2;
 }
 
-function leafletV4SplitColumns(items){
-  const arr=items.filter(x=>x.include);
-  if(!arr.length)return [[],[]];
-  const total=arr.reduce((n,x)=>n+leafletV4Estimate(x),0);
-  let best=1,bestDiff=Infinity,acc=0;
-  for(let i=1;i<arr.length;i++){
-    acc+=leafletV4Estimate(arr[i-1]);
-    const diff=Math.abs(acc-(total-acc));
-    if(diff<bestDiff){bestDiff=diff;best=i;}
+function leafletV4SplitColumns(items) {
+  const arr = (items || []).filter(x => x.include);
+  if (arr.length <= 1) return [arr, []];
+  const total = arr.reduce((n, x) => n + leafletV4Estimate(x), 0);
+  let best = 1;
+  let bestDiff = Infinity;
+  let acc = 0;
+  for (let i = 1; i < arr.length; i++) {
+    acc += leafletV4Estimate(arr[i - 1]);
+    const diff = Math.abs(acc - (total - acc));
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = i;
+    }
   }
-  return [arr.slice(0,best),arr.slice(best)];
+  return [arr.slice(0, best), arr.slice(best)];
 }
 
 function leafletV4SongHtml(x){
@@ -2412,8 +2485,11 @@ function buildLeafletV4Html(draft){
   const logo=new URL('logo_light.png',location.href).href;
   const image=draft.image||'';
   const [left,right]=leafletV4SplitColumns(draft.items||[]);
-  const total=(draft.items||[]).filter(x=>x.include).reduce((n,x)=>n+leafletV4Estimate(x),0);
-  const density=total>900? 'ultra-compact': total>650 ? 'compact' : '';
+  const manualDensity = draft.density || document.getElementById('leafletEditorDensity')?.value || 'auto';
+  const total = (draft.items || []).filter(x => x.include).reduce((n, x) => n + leafletV4Estimate(x), 0);
+  const density = manualDensity === 'auto'
+    ? (total > 125 ? 'ultra-compact' : total > 85 ? 'compact' : '')
+    : (manualDensity === 'normal' ? '' : manualDensity);
   return `<div class="leaflet-print-root ${density}">
     <header class="leaflet-print-head">
       <img class="leaflet-print-logo" src="${escSmart(logo)}" alt="Coro Paroquial São João Batista">
@@ -2480,30 +2556,56 @@ function saveLeafletV4(){
   alert('Folheto guardado.');
 }
 
-function initAssemblyButtons(){
-  document.getElementById('assemblySheetBtn')?.addEventListener('click',()=>openLeafletEditor(true));
-  document.getElementById('assemblySheetBtnNoLyrics')?.addEventListener('click',()=>openLeafletEditor(false));
-  document.getElementById('leafletEditorClose')?.addEventListener('click',closeLeafletEditor);
-  document.getElementById('leafletEditorPreview')?.addEventListener('click',previewLeafletV4);
-  document.getElementById('leafletEditorPrint')?.addEventListener('click',printLeafletV4);
-  document.getElementById('leafletEditorReset')?.addEventListener('click',()=>{
-    if(!leafletV4Draft)return;
-    const fresh=leafletV4DefaultItems(true);
-    leafletV4Draft.items.forEach((x,i)=>{if(fresh[i])x.lyrics=fresh[i].lyrics;});
+function initAssemblyButtons() {
+  document.getElementById('assemblySheetBtn')?.addEventListener('click', () => openLeafletEditor(true));
+  document.getElementById('assemblySheetBtnNoLyrics')?.addEventListener('click', () => openLeafletEditor(false));
+  document.getElementById('leafletEditorClose')?.addEventListener('click', closeLeafletEditor);
+  document.getElementById('leafletEditorPreview')?.addEventListener('click', previewLeafletV4);
+  document.getElementById('leafletEditorPrint')?.addEventListener('click', printLeafletV4);
+  document.getElementById('leafletEditorDensity')?.addEventListener('change', e => {
+    if (!leafletV4Draft) return;
+    leafletV4Draft.density = e.target.value;
+    leafletV4UpdateLivePreview();
+  });
+  document.getElementById('leafletEditorReset')?.addEventListener('click', () => {
+    if (!leafletV4Draft) return;
+    const fresh = leafletV4DefaultItems(true);
+    leafletV4Draft.items.forEach((x, i) => { if (fresh[i]) x.lyrics = fresh[i].lyrics; });
     leafletV4RenderList();
   });
-  document.getElementById('leafletEditorImage')?.addEventListener('change',e=>{
-    const file=e.target.files?.[0]; if(!file||!leafletV4Draft)return;
-    if(!file.type.startsWith('image/')){alert('Escolha uma imagem válida.');return;}
-    if(file.size>3*1024*1024){alert('A imagem deve ter no máximo 3 MB.');return;}
-    const reader=new FileReader();
-    reader.onload=()=>{leafletV4Draft.image=reader.result;const img=document.getElementById('leafletEditorImagePreview');if(img){img.src=leafletV4Draft.image;img.hidden=false;}leafletV4UpdateLivePreview();};
+  document.getElementById('leafletEditorImage')?.addEventListener('change', e => {
+    const file = e.target.files?.[0];
+    if (!file || !leafletV4Draft) return;
+    if (!file.type.startsWith('image/')) { alert('Escolha uma imagem válida.'); return; }
+    if (file.size > 3 * 1024 * 1024) { alert('A imagem deve ter no máximo 3 MB.'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      leafletV4Draft.image = reader.result;
+      const img = document.getElementById('leafletEditorImagePreview');
+      if (img) { img.src = leafletV4Draft.image; img.hidden = false; }
+      leafletV4UpdateLivePreview();
+    };
     reader.readAsDataURL(file);
   });
-  document.getElementById('leafletEditorRemoveImage')?.addEventListener('click',()=>{if(!leafletV4Draft)return;leafletV4Draft.image='';const i=document.getElementById('leafletEditorImage');if(i)i.value='';const img=document.getElementById('leafletEditorImagePreview');if(img){img.src='';img.hidden=true;}leafletV4UpdateLivePreview();});
-  document.getElementById('leafletEditorModal')?.addEventListener('click',e=>{if(e.target.id==='leafletEditorModal')closeLeafletEditor();});
-  document.getElementById('leafletEditorSave')?.addEventListener('click',saveLeafletV4);
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'){const m=document.getElementById('leafletEditorModal');if(m&&!m.hidden)closeLeafletEditor();}});
+  document.getElementById('leafletEditorRemoveImage')?.addEventListener('click', () => {
+    if (!leafletV4Draft) return;
+    leafletV4Draft.image = '';
+    const i = document.getElementById('leafletEditorImage');
+    if (i) i.value = '';
+    const img = document.getElementById('leafletEditorImagePreview');
+    if (img) { img.src = ''; img.hidden = true; }
+    leafletV4UpdateLivePreview();
+  });
+  document.getElementById('leafletEditorModal')?.addEventListener('click', e => {
+    if (e.target.id === 'leafletEditorModal') closeLeafletEditor();
+  });
+  document.getElementById('leafletEditorSave')?.addEventListener('click', saveLeafletV4);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      const m = document.getElementById('leafletEditorModal');
+      if (m && !m.hidden) closeLeafletEditor();
+    }
+  });
 }
 function initLeafletsV4Save(){
   const b=document.getElementById('saveCurrentLeafletBtn');

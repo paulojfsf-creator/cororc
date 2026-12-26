@@ -22,3 +22,5 @@ As funcionalidades existentes de ficha, editor, preferências, reconciliação, 
 - Cópia de segurança passa a incluir os cânticos personalizados e a imagem de domingo.
 - Datas em hora local; linhas de catálogo sem título ignoradas.
 - Telemóvel e tema escuro corrigidos; logótipo otimizado.
+- Sugestões reescritas: o cântico tem de servir o momento e o tempo litúrgico; depois ordena por propostas oficiais, celebração, histórico e rotação. Sem Glória no Advento e Quaresma nem "Aleluia" na Quaresma.
+- Datas de 2026 passam a ter título e tempo litúrgico reconhecidos.
